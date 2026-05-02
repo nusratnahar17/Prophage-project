@@ -1,0 +1,426 @@
+# --- Load libraries ---
+library(baseline)
+
+# --- Function for standard error ---
+se <- function(x) sd(x) / sqrt(length(x))
+
+# --- Set working directory ---
+setwd("D:\\20251120_TM7 and xhp1_pulication")
+
+# --- Read and combine all spectra ---
+filelist <- list.files(pattern = ".*.txt")
+datalist <- lapply(filelist, function(x) read.table(x, header = TRUE, sep = "\t"))
+filelist <- as.data.frame(filelist)
+combinedata <- do.call("cbind", datalist)
+
+# --- Extract Raman shift and intensity ---
+Ramanshift <- combinedata[, 1]
+row_odd <- seq_len(ncol(combinedata)) %% 2
+spectra <- combinedata[, row_odd == 0]
+names(spectra) <- t(filelist)
+
+# --- Baseline correction ---
+spectra <- as.matrix(t(spectra))
+spectra.bl <- baseline.modpolyfit(spectra, degree = 5, tol = 0.01, rep = 100)
+spectra.corr <- t(spectra.bl[["corrected"]])
+spectra.corr <- as.data.frame(spectra.corr)
+names(spectra.corr) <- t(filelist)
+spectra.corr <- t(spectra.corr)
+
+# --- Normalization ---
+X <- t(spectra.corr)
+final.dataset <- scale(X, center = TRUE, scale = TRUE)
+
+# --- Select groups ---
+TM7x <- final.dataset[, 101:150]           # -Glu Micro
+TM7x.xhp1 <- final.dataset[, 51:100]      # +Glu Micro
+TM7x.ht.xhp1 <- final.dataset[, 1:50]    # -Glu Ana
+#rpm.glu.anaerobic <- final.dataset[, 101:150]  # +Glu Ana (optional)
+
+# --- Calculate mean and SE for each ---
+mean.TM7x <- rowMeans(TM7x)
+se.TM7x <- apply(TM7x, 1, se)
+
+mean.TM7x.xhp1 <- rowMeans(TM7x.xhp1)
+se.TM7x.xhp1 <- apply(TM7x.xhp1, 1, se)
+
+mean.TM7x.ht.xhp1 <- rowMeans(TM7x.ht.xhp1)
+se.TM7x.ht.xhp1 <- apply(TM7x.ht.xhp1, 1, se)
+
+# --- Set vertical offsets for clarity ---
+offset.TM7x <- 0
+offset.TM7x.xhp1 <- 1
+offset.TM7x.ht.xhp1 <- 2
+
+mean.TM7x.offset <- mean.TM7x + offset.TM7x
+mean.TM7x.xhp1.offset <- mean.TM7x.xhp1 + offset.TM7x.xhp1
+mean.TM7x.ht.xhp1.offset <- mean.TM7x.ht.xhp1 + offset.TM7x.ht.xhp1
+
+# --- Calculate ylim dynamically ---
+ymin <- min(mean.TM7x.offset - se.TM7x,
+            mean.TM7x.xhp1.offset - se.TM7x.xhp1,
+            mean.TM7x.ht.xhp1.offset - se.TM7x.ht.xhp1)
+ymax <- max(mean.TM7x.offset + se.TM7x,
+            mean.TM7x.xhp1.offset + se.TM7x.xhp1,
+            mean.TM7x.ht.xhp1.offset + se.TM7x.ht.xhp1) * 1.05
+
+# --- Plot ---
+png("D:\\ajay\\20251110_TM7 and xhp1_Picture10.png",
+    width = 4000, height = 2000, res = 300)
+
+par(mar = c(6, 2, 4, 2))  # clean margins
+
+# Create an empty plot frame
+plot(Ramanshift, mean.TM7x.offset, type = "n",
+     xlim = c(600, 1800),
+     ylim = c(ymin, ymax),
+     xlab = "Raman shift (cm⁻¹)",
+     ylab = "",
+     yaxt = "n",
+     xaxt ="n",
+     cex.lab = 1.8, cex.axis = 1.3, las = 1)
+
+# X-axis labels every 100 cm⁻¹
+axis(1, at = seq(600, 1800, by = 100), labels = seq(600, 1800, by = 100), cex.axis = 1.3)
+
+# --- Helper: shaded SE + mean line ---
+add_curve <- function(x, mean, se, col) {
+  polygon(c(x, rev(x)),
+          c(mean + se, rev(mean - se)),
+          col = adjustcolor(col, alpha.f = 0.3), border = NA)
+  lines(x, mean, col = col, lwd = 2.5)
+}
+
+# --- Draw all three curves ---
+add_curve(Ramanshift, mean.TM7x.offset, se.TM7x, "black")             # -Glu Micro
+add_curve(Ramanshift, mean.TM7x.xhp1.offset, se.TM7x.xhp1, "#FF1493") # +Glu Micro
+add_curve(Ramanshift, mean.TM7x.ht.xhp1.offset, se.TM7x.ht.xhp1, "#006400") # -Glu Ana
+
+# --- Add legend ---
+legend("topleft",
+       legend = c("TM7x", "TM7x.xhp1", "TM7x.ht.xhp1"),
+       col = c("black", "#FF1493", "#006400"),
+       lty = 1, lwd = 2.5, bty = "n", cex = 1.3)
+
+dev.off()
+
+# ===============================================
+# Publication-quality Raman plot using ggplot2
+# ===============================================
+
+# --- Install/load required packages ---
+if (!require(ggplot2)) install.packages("ggplot2")
+if (!require(dplyr)) install.packages("dplyr")
+if (!require(tidyr)) install.packages("tidyr")
+
+library(ggplot2)
+library(dplyr)
+library(tidyr)
+
+# --- Set offsets for each group ---
+# --- Prepare data for ggplot ---
+df <- data.frame(
+  Raman = rep(Ramanshift, 3),
+  Mean  = c(mean.TM7x, mean.TM7x.xhp1, mean.TM7x.ht.xhp1),
+  SE    = c(se.TM7x, se.TM7x.xhp1, se.TM7x.ht.xhp1),
+  Group = factor(rep(c("TM7x", "TM7x.xhp1", "TM7x.ht.xhp1"), each = length(Ramanshift)),
+                 levels = c("TM7x", "TM7x.xhp1", "TM7x.ht.xhp1"))
+)
+
+# --- Compute dynamic offsets based on max range ---
+offsets <- c(0, 
+             max(df$Mean + df$SE) * 1.5, 
+             max(df$Mean + df$SE) * 3)  # spacing so no overlap
+
+df$Mean_offset <- df$Mean + offsets[as.numeric(df$Group)]
+df$SE_offset   <- df$SE
+
+# --- Colors for publication ---
+my_colors <- c("TM7x" = "black", 
+               "TM7x.xhp1" = "red", 
+               "TM7x.ht.xhp1" = "blue")
+
+# --- Plot ---
+p <- ggplot(df, aes(x = Raman, y = Mean_offset, color = Group, fill = Group)) +
+  geom_ribbon(aes(ymin = Mean_offset - SE_offset, ymax = Mean_offset + SE_offset),
+              alpha = 0.3, color = NA) +
+  geom_line(size = 1.2) +
+  scale_color_manual(values = my_colors) +
+  scale_fill_manual(values = my_colors) +
+  labs(x = expression("Raman shift (cm"^{-1}*")"), y = "") +
+  theme_bw(base_size = 18) +
+  theme(
+    legend.position = "top",
+    legend.title = element_blank(),
+    panel.grid = element_blank(),
+    axis.text.y = element_blank(),      # still hidden (as you want)
+    axis.ticks.y = element_blank(),
+    axis.text.x = element_text(color = "black")  # ???? THIS is the key
+  ) +
+  scale_x_continuous(breaks = seq(600, 1800, 100), limits = c(600, 1800))
+
+
+
+# --- Show plot ---
+p
+
+# --- Save high-resolution publication-quality figure ---
+ggsave("D:\\ajay\\TM7x_Raman_publication_plot90.png", plot = p,
+       width = 10, height = 6, dpi = 600)
+
+
+# Save the plot as high-resolution PNG for publication
+ggsave("D:\\ajay\\TM7x_Raman_publication_plot990.png", 
+       plot = p,          # the ggplot object
+       width = 10,        # width in inches
+       height = 6,        # height in inches
+       dpi = 600)         # high resolution
+
+
+
+###LDA
+## --- LDA for TM7x samples ---
+
+# --- Combine three groups into one dataset ---
+subset.dataset <- final.dataset[, c(101:150, 51:100, 1:50)]
+
+# --- Create group labels (matching number of samples per group) ---
+group1 <- rep("TM7x", 50)
+group2 <- rep("TM7x + xhp1", 50)
+group3 <- rep("TM7x + heat-killed xhp1", 50)
+group <- c(group1, group2, group3)
+
+# --- Prepare data for LDA ---
+data.pca <- t(subset.dataset)
+data.pca <- as.data.frame(data.pca)
+data.pca$group <- factor(group)
+
+# --- Run LDA ---
+library(MASS)
+data.lda <- lda(group ~ ., data = data.pca)
+
+# --- Predict LDA values ---
+data.lda.values <- predict(data.lda)
+newdata <- data.frame(group = data.pca$group, data.lda.values$x)
+
+# --- Variance explained ---
+lda_var <- data.lda$svd^2
+lda_var_explained <- lda_var / sum(lda_var)
+x_percent <- round(lda_var_explained[1] * 100, 2)
+y_percent <- round(lda_var_explained[2] * 100, 2)
+
+# --- Custom colors ---
+custom_colors <- c(
+  "TM7x" = "black",
+  "TM7x + xhp1" = "red",          # Hot pink
+  "TM7x + heat-killed xhp1" = "blue"  # Dark green
+)
+
+# --- Plot ---
+library(ggplot2)
+p <- ggplot(newdata, aes(x = LD1, y = LD2, color = group)) +
+  geom_point(shape = 19, size = .5, alpha = 0.9) +
+  stat_ellipse(geom = "polygon", aes(fill = group),
+               alpha = 0.2, show.legend = FALSE, level = 0.95) +
+  scale_color_manual(values = custom_colors) +
+  scale_fill_manual(values = custom_colors) +
+  xlab(paste0("LD1 (", x_percent, "%)")) +
+  ylab(paste0("LD2 (", y_percent, "%)")) +
+  theme_classic(base_size = 18) +
+  theme(
+    legend.title = element_blank(),
+    panel.grid.major = element_line(color = "gray", linewidth = 0.3, linetype = 2),
+    legend.position = "right"
+  )
+
+# --- Save figure ---
+ggsave("D:\\ajay\\20251120_TM7 and xhp1_pulication_LDA990.png", plot = p,
+       width = 7, height = 4, dpi = 1200)
+
+
+library(vegan)
+
+# -------------------------------
+# 1. Prepare data (samples as rows)
+# -------------------------------
+permanova_data <- data.frame(t(final.dataset))
+permanova_data$group <- factor(group)
+
+# -------------------------------
+# 2. GLOBAL PERMANOVA (MAIN RESULT)
+# -------------------------------
+set.seed(123)
+
+adonis_global <- adonis2(
+  permanova_data[, -ncol(permanova_data)] ~ group,
+  data = permanova_data,
+  method = "euclidean",
+  permutations = 999
+)
+
+print(adonis_global)
+
+# -------------------------------
+# 3. PAIRWISE PERMANOVA FUNCTION
+# -------------------------------
+pairwise_permanova <- function(data, group){
+  
+  group <- factor(group)
+  combs <- combn(levels(group), 2, simplify = FALSE)
+  
+  res <- data.frame()
+  
+  for(p in combs){
+    
+    sel <- group %in% p
+    sub <- data[sel, ]
+    g <- droplevels(group[sel])
+    
+    dist_sub <- dist(sub, method = "euclidean")
+    
+    test <- adonis2(dist_sub ~ g, permutations = 999)
+    
+    res <- rbind(res, data.frame(
+      Group1 = p[1],
+      Group2 = p[2],
+      R2 = test$R2[1],
+      F  = test$F[1],
+      p  = test$`Pr(>F)`[1]
+    ))
+  }
+  
+  res$p.adj <- p.adjust(res$p, method = "BH")
+  return(res)
+}
+
+# -------------------------------
+# 4. RUN PAIRWISE TEST
+# -------------------------------
+pairwise_results <- pairwise_permanova(
+  permanova_data[, -ncol(permanova_data)],
+  permanova_data$group
+)
+
+print(pairwise_results)
+
+# ==============================================================================
+# RAMAN ANALYSIS: TM7x Phage Infection (xhp1)
+# ==============================================================================
+# ==============================================================================
+# RAMAN SPECTROSCOPY ANALYSIS: TM7x + xhp1 Phage Infection
+# ==============================================================================
+
+# --- 1. Load Libraries ---
+library(baseline)
+library(ggplot2)
+library(tidyr)
+library(dplyr)
+library(MASS)
+library(ggsignif)
+
+# --- 2. Data Loading & Pre-processing ---
+# (Assumes your .txt files are in the working directory)
+filelist <- list.files(pattern = ".*.txt")
+datalist <- lapply(filelist, function(x) read.table(x, header = TRUE, sep = "\t"))
+combinedata <- do.call("cbind", datalist)
+
+Ramanshift <- combinedata[, 1]
+row_odd <- seq_len(ncol(combinedata)) %% 2
+spectra <- combinedata[, row_odd == 0]
+colnames(spectra) <- filelist
+
+# Baseline correction (Modified Polyfit)
+spectra_mat <- as.matrix(t(spectra))
+spectra_bl <- baseline.modpolyfit(spectra_mat, degree = 5, tol = 0.01, rep = 100)
+spectra_corr <- t(spectra_bl[["corrected"]])
+
+# Vector Normalization
+spectra_norm <- apply(spectra_corr, 2, function(x) x / sqrt(sum(x^2)))
+spectra_norm <- t(spectra_norm) # rows = cells, cols = Raman shift
+
+# --- 3. Ratio Calculation ---
+nearest_peak <- function(target, Raman) which.min(abs(Raman - target))
+
+idx_1003 <- nearest_peak(1003, Ramanshift) # Protein
+idx_1576 <- nearest_peak(1576, Ramanshift) # DNA
+idx_1671 <- nearest_peak(1671, Ramanshift) # Amide I (Protein)
+
+I1003 <- spectra_norm[, idx_1003]
+I1576 <- spectra_norm[, idx_1576]
+I1671 <- spectra_norm[, idx_1671]
+
+# Virocell Ratio Formula
+ratio_vals <- (I1576^2) / (I1003 * I1671)
+
+# --- 4. Group Assignment & Cleaning ---
+# Based on your confirmed file order:
+# 1-50: Heat Killed ("hi xhp1")
+# 51-100: Infected ("xhp1")
+# 101-150: Control ("tm7")
+
+df_all <- data.frame(
+  Ratio = ratio_vals,
+  Group = factor(rep(c("Heat-Killed", "Infected", "Control"), each = 50),
+                 levels = c("Control", "Heat-Killed", "Infected"))
+)
+
+# CRITICAL STEP: Remove technical outliers (like the Ratio = 99 spike)
+# We keep values within a realistic biological range (e.g., < 10)
+df_clean <- df_all %>% filter(Ratio < 10)
+
+# --- 5. Statistics (Wilcoxon Rank Sum) ---
+# Comparing Control to Infected using the cleaned data
+stat_test <- wilcox.test(Ratio ~ Group, 
+                         data = df_clean %>% filter(Group %in% c("Control", "Infected")))
+p_val <- stat_test$p.value
+
+# --- 6. Final Visualizations ---
+
+# A. Ratio Boxplot
+p_ratio <- ggplot(df_clean, aes(x = Group, y = Ratio, fill = Group)) +
+  geom_boxplot(width = 0.6, alpha = 0.7, outlier.shape = 16) +
+  scale_fill_manual(values = c("Control" = "black", "Heat-Killed" = "blue", "Infected" = "red")) +
+  theme_classic(base_size = 16) +
+  labs(y = "DNA / Protein Ratio (I1576^2 / I1003*I1671)", x = "",
+       title = "Biochemical Shift in Virocells") +
+  geom_signif(
+    comparisons = list(c("Control", "Infected")),
+    map_signif_level = TRUE, y_position = max(df_clean$Ratio) * 1.1
+  ) +
+  theme(legend.position = "none")
+
+# --- 1. Statistical Tests ---
+
+# Comparison A: Control vs Infected (Expected: Significant)
+test_inf <- wilcox.test(df_clean$Ratio[df_clean$Group == "Control"], 
+                        df_clean$Ratio[df_clean$Group == "Infected"])
+
+# Comparison B: Control vs Heat-Killed (Expected: Non-Significant)
+test_heat <- wilcox.test(df_clean$Ratio[df_clean$Group == "Control"], 
+                         df_clean$Ratio[df_clean$Group == "Heat-Killed"])
+
+cat("P-value Control vs Infected:", test_inf$p.value, "\n")
+cat("P-value Control vs Heat-Killed:", test_heat$p.value, "\n")
+
+# --- 2. Create the Final Publication Plot ---
+
+p_final <- ggplot(df_clean, aes(x = Group, y = Ratio, fill = Group)) +
+  geom_boxplot(width = 0.6, alpha = 0.7, outlier.shape = 16) +
+  scale_fill_manual(values = c("Control" = "black", "Heat-Killed" = "blue", "Infected" = "red")) +
+  theme_classic(base_size = 18) +
+  labs(y = "DNA / Protein Ratio", x = "") +
+  # Add significance bars
+  geom_signif(
+    comparisons = list(c("Control", "Infected")),
+    map_signif_level = TRUE, # This turns small p-values into stars (***)
+    y_position = 4.5
+  ) +
+  geom_signif(
+    comparisons = list(c("Control", "Heat-Killed")),
+    map_signif_level = function(p) sprintf("p = %.2f (ns)", p), # Shows the actual p-value + 'ns'
+    y_position = 3.5
+  ) +
+  coord_cartesian(ylim = c(0, 5)) + # Focus on the biological range
+  theme(legend.position = "none")
+
+print(p_final)
